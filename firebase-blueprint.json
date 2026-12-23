@@ -1,0 +1,204 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private authenticated user profile storing contact phone and default sharing duration.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the user.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified email address of the user.",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "description": "User mobile number in international or local format.",
+          "maxLength": 24
+        },
+        "defaultShareMinutes": {
+          "type": "number",
+          "description": "Default location sharing session expiry duration in minutes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": ["uid", "displayName", "email", "phone", "defaultShareMinutes", "createdAt", "updatedAt"]
+    },
+    "LocationRequest": {
+      "title": "Location Request",
+      "description": "Permission-based live GPS sharing request with unique token ID and optional live coordinates populated only after explicit consent.",
+      "type": "object",
+      "properties": {
+        "requesterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the user requesting location access."
+        },
+        "requesterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name of the requester."
+        },
+        "targetPhone": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 24,
+          "description": "Friend mobile number to send the SMS invitation to."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional note included with the request."
+        },
+        "durationMinutes": {
+          "type": "number",
+          "description": "Requested auto-expire session duration in minutes."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "rejected", "stopped", "expired"],
+          "description": "Explicit permission state of the request."
+        },
+        "responderId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the friend who responded to the request (empty while pending)."
+        },
+        "responderName": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Display name of the friend who responded."
+        },
+        "lat": {
+          "type": "number",
+          "description": "Live GPS latitude shared only after approval."
+        },
+        "lng": {
+          "type": "number",
+          "description": "Live GPS longitude shared only after approval."
+        },
+        "accuracy": {
+          "type": "number",
+          "description": "GPS accuracy radius in meters."
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Human-readable location label."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of request creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        },
+        "locationUpdatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest GPS coordinate push."
+        },
+        "expiresAtMs": {
+          "type": "number",
+          "description": "Epoch milliseconds when the accepted sharing session expires automatically."
+        }
+      },
+      "required": ["requesterId", "requesterName", "targetPhone", "note", "durationMinutes", "status", "responderId", "createdAt", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Real-time alert sent to the requester when a friend accepts, rejects, or stops sharing location.",
+      "type": "object",
+      "properties": {
+        "recipientId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the user receiving the notification."
+        },
+        "senderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the user who triggered the notification."
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Related location request document ID."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["request_accepted", "request_rejected", "sharing_started", "sharing_stopped", "sharing_expired"],
+          "description": "Type of safety alert."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140,
+          "description": "Short notification heading."
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Notification message detail."
+        },
+        "read": {
+          "type": "boolean",
+          "description": "Whether the recipient has read the alert."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of notification creation."
+        }
+      },
+      "required": ["recipientId", "senderId", "requestId", "kind", "title", "body", "read", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile records strictly readable and writable only by the owning authenticated user."
+    },
+    "/locationRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/LocationRequest" },
+      "description": "Permission-based location request documents keyed by unguessable cryptographic tokens. Coordinates are populated only after responder explicitly accepts."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Recipient-scoped alerts triggered when a friend accepts, rejects, or stops sharing location."
+    }
+  }
+}

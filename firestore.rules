@@ -1,0 +1,248 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // UserProfile schema validation
+    function isValidUserProfile(data) {
+      return data is map
+        && data.keys().hasAll(['uid', 'displayName', 'email', 'phone', 'defaultShareMinutes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'phone', 'defaultShareMinutes', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() <= 160
+        && data.phone is string && data.phone.size() <= 24
+        && data.defaultShareMinutes is number
+        && data.defaultShareMinutes in [15, 30, 60, 240]
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // LocationRequest schema validation (strictly no shadow fields, bounded strings/numbers)
+    function isValidLocationRequest(data) {
+      return data is map
+        && data.keys().hasAll(['requesterId', 'requesterName', 'targetPhone', 'note', 'durationMinutes', 'status', 'responderId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'requesterId',
+          'requesterName',
+          'targetPhone',
+          'note',
+          'durationMinutes',
+          'status',
+          'responderId',
+          'responderName',
+          'lat',
+          'lng',
+          'accuracy',
+          'address',
+          'createdAt',
+          'updatedAt',
+          'locationUpdatedAt',
+          'expiresAtMs'
+        ])
+        && isValidId(data.requesterId)
+        && data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 80
+        && data.targetPhone is string && data.targetPhone.size() >= 7 && data.targetPhone.size() <= 24
+        && data.note is string && data.note.size() <= 240
+        && data.durationMinutes is number && data.durationMinutes in [15, 30, 60, 240]
+        && data.status is string && data.status in ['pending', 'accepted', 'rejected', 'stopped', 'expired']
+        && data.responderId is string && data.responderId.size() <= 128
+        && (!('responderName' in data) || (data.responderName is string && data.responderName.size() <= 80))
+        && (!('lat' in data) || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (!('lng' in data) || (data.lng is number && data.lng >= -180 && data.lng <= 180))
+        && (!('accuracy' in data) || (data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100000))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && (!('expiresAtMs' in data) || (data.expiresAtMs is number && data.expiresAtMs > 0))
+        && (!('locationUpdatedAt' in data) || data.locationUpdatedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Notification schema validation
+    function isValidNotification(data) {
+      return data is map
+        && data.keys().hasAll(['recipientId', 'senderId', 'requestId', 'kind', 'title', 'body', 'read', 'createdAt'])
+        && data.keys().hasOnly(['recipientId', 'senderId', 'requestId', 'kind', 'title', 'body', 'read', 'createdAt'])
+        && isValidId(data.recipientId)
+        && isValidId(data.senderId)
+        && isValidId(data.requestId)
+        && data.kind is string && data.kind in ['request_accepted', 'request_rejected', 'sharing_started', 'sharing_stopped', 'sharing_expired']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.body is string && data.body.size() <= 300
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    // Startup connection check document
+    match /test/connection {
+      allow get: if false;
+    }
+
+    // Private User Profiles (strict owner-only PII isolation)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && request.auth.uid == userId
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'defaultShareMinutes', 'updatedAt']);
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // Permission-Based Location Requests (token-keyed documents)
+    match /locationRequests/{requestId} {
+      allow get: if isSignedIn()
+        && isValidId(requestId)
+        && (
+          existing().requesterId == request.auth.uid
+          || existing().responderId == request.auth.uid
+          || (existing().responderId == '' && existing().status == 'pending')
+        );
+
+      allow list: if isSignedIn()
+        && (resource.data.requesterId == request.auth.uid || resource.data.responderId == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidLocationRequest(incoming())
+        && incoming().requesterId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().responderId == ''
+        && !('lat' in incoming())
+        && !('lng' in incoming())
+        && !('accuracy' in incoming())
+        && !('address' in incoming())
+        && !('locationUpdatedAt' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidLocationRequest(incoming())
+        && incoming().requesterId == existing().requesterId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status in ['pending', 'accepted']
+        && (
+          // Action 1: Friend explicitly accepts a pending request
+          (
+            existing().status == 'pending'
+            && existing().responderId == ''
+            && existing().requesterId != request.auth.uid
+            && incoming().status == 'accepted'
+            && incoming().responderId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'responderId', 'responderName', 'expiresAtMs', 'updatedAt'])
+          )
+          // Action 2: Friend explicitly rejects a pending request
+          || (
+            existing().status == 'pending'
+            && existing().responderId == ''
+            && existing().requesterId != request.auth.uid
+            && incoming().status == 'rejected'
+            && incoming().responderId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'responderId', 'responderName', 'updatedAt'])
+          )
+          // Action 3: Assigned responder streams approved live GPS coordinates while status is accepted and unexpired
+          || (
+            existing().status == 'accepted'
+            && existing().responderId == request.auth.uid
+            && incoming().status == 'accepted'
+            && incoming().responderId == existing().responderId
+            && (!('expiresAtMs' in existing()) || request.time.toMillis() < existing().expiresAtMs)
+            && incoming().locationUpdatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lat', 'lng', 'accuracy', 'address', 'locationUpdatedAt', 'updatedAt'])
+          )
+          // Action 4: Assigned responder OR requester stops or expires an active share immediately
+          || (
+            (existing().responderId == request.auth.uid || existing().requesterId == request.auth.uid)
+            && incoming().status in ['stopped', 'expired']
+            && incoming().responderId == existing().responderId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(requestId)
+        && existing().requesterId == request.auth.uid;
+    }
+
+    // Recipient-scoped Notifications
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn()
+        && isValidId(notificationId)
+        && existing().recipientId == request.auth.uid;
+
+      allow list: if isSignedIn()
+        && resource.data.recipientId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().senderId == request.auth.uid
+        && incoming().read == false
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/locationRequests/$(incoming().requestId))
+        && (
+          get(/databases/$(database)/documents/locationRequests/$(incoming().requestId)).data.requesterId == incoming().recipientId
+          && (
+            get(/databases/$(database)/documents/locationRequests/$(incoming().requestId)).data.responderId == request.auth.uid
+            || get(/databases/$(database)/documents/locationRequests/$(incoming().requestId)).data.requesterId == request.auth.uid
+          )
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && existing().recipientId == request.auth.uid
+        && incoming().recipientId == existing().recipientId
+        && incoming().senderId == existing().senderId
+        && incoming().requestId == existing().requestId
+        && incoming().kind == existing().kind
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(notificationId)
+        && existing().recipientId == request.auth.uid;
+    }
+  }
+}

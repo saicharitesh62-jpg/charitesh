@@ -1,0 +1,6 @@
+{
+  "name": "SafePin",
+  "description": "Permission-based GPS live location sharing and safety monitoring dashboard with interactive maps, phone-number requests, auto-expiring sessions, voluntary photo check-ins, and real-time alerts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
